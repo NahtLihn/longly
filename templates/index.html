@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Shortly — Simple URL Shortener &amp; Tracker (Flask)</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Shortly</h1>
+            <p>Simple URL Shortener &amp; Tracker built with Flask + Redis.</p>
+        </header>
+
+        {% if error %}
+        <div class="alert alert-error">{{ error }}</div>
+        {% endif %}
+
+        <section class="card" id="shorten-card">
+            <h2>Create a short link</h2>
+            <form id="shorten-form">
+                <label for="long-url">Long URL</label>
+                <input type="url" id="long-url" name="long-url" placeholder="https://example.com" required>
+                <button type="submit">Shorten</button>
+            </form>
+            <div id="shorten-result" class="result" hidden>
+                <p>Your short link:</p>
+                <a id="short-link" href="#" target="_blank" rel="noopener"></a>
+                <p class="code-line">Code: <span id="short-code"></span></p>
+            </div>
+            <div id="shorten-error" class="alert alert-error" hidden></div>
+        </section>
+
+        <section class="card" id="stats-card">
+            <h2>Check link stats</h2>
+            <form id="stats-form">
+                <label for="stats-code">Short code</label>
+                <input type="text" id="stats-code" name="stats-code" placeholder="Enter code" required>
+                <button type="submit">Get stats</button>
+            </form>
+            <div id="stats-error" class="alert alert-error" hidden></div>
+            <div id="stats-output" class="result" hidden>
+                <div class="stats-summary">
+                    <p><strong>Original URL:</strong> <a id="stats-long-url" href="#" target="_blank" rel="noopener"></a></p>
+                    <p><strong>Created:</strong> <span id="stats-created"></span></p>
+                    <p><strong>Total Clicks:</strong> <span id="stats-total"></span></p>
+                    <p><strong>Unique Visitors:</strong> <span id="stats-uv"></span></p>
+                </div>
+                <div class="tables">
+                    <div>
+                        <h3>Last 7 Days</h3>
+                        <table>
+                            <thead>
+                                <tr><th>Date</th><th>Clicks</th></tr>
+                            </thead>
+                            <tbody id="stats-last7"></tbody>
+                        </table>
+                    </div>
+                    <div>
+                        <h3>Top Referrers</h3>
+                        <table>
+                            <thead>
+                                <tr><th>Host</th><th>Clicks</th></tr>
+                            </thead>
+                            <tbody id="stats-referrers"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <footer>
+        <p>Base URL: <code>http://{{ base_url }}</code></p>
+    </footer>
+
+    <script>
+    const shortenForm = document.getElementById('shorten-form');
+    const shortenResult = document.getElementById('shorten-result');
+    const shortLink = document.getElementById('short-link');
+    const shortCode = document.getElementById('short-code');
+    const shortenError = document.getElementById('shorten-error');
+
+    shortenForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        shortenError.hidden = true;
+        shortenResult.hidden = true;
+
+        const longUrl = document.getElementById('long-url').value.trim();
+        if (!longUrl) {
+            shortenError.textContent = 'Please enter a URL.';
+            shortenError.hidden = false;
+            return;
+        }
+
+        try {
+            const response = await fetch('/api/shorten', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ longUrl })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) {
+                throw new Error(data.error || 'Failed to shorten URL');
+            }
+            shortLink.href = data.short;
+            shortLink.textContent = data.short;
+            shortCode.textContent = data.code;
+            shortenResult.hidden = false;
+        } catch (error) {
+            shortenError.textContent = error.message;
+            shortenError.hidden = false;
+        }
+    });
+
+    const statsForm = document.getElementById('stats-form');
+    const statsError = document.getElementById('stats-error');
+    const statsOutput = document.getElementById('stats-output');
+    const statsLongUrl = document.getElementById('stats-long-url');
+    const statsCreated = document.getElementById('stats-created');
+    const statsTotal = document.getElementById('stats-total');
+    const statsUV = document.getElementById('stats-uv');
+    const statsLast7 = document.getElementById('stats-last7');
+    const statsReferrers = document.getElementById('stats-referrers');
+
+    statsForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        statsError.hidden = true;
+        statsOutput.hidden = true;
+        statsLast7.innerHTML = '';
+        statsReferrers.innerHTML = '';
+
+        const code = document.getElementById('stats-code').value.trim();
+        if (!code) {
+            statsError.textContent = 'Please enter a short code.';
+            statsError.hidden = false;
+            return;
+        }
+
+        try {
+            const response = await fetch(`/api/stats/${encodeURIComponent(code)}`);
+            const data = await response.json();
+            if (!response.ok || !data.ok) {
+                throw new Error(data.error || 'Stats not available');
+            }
+            statsLongUrl.href = data.longUrl;
+            statsLongUrl.textContent = data.longUrl;
+            statsCreated.textContent = data.createdAt || 'Unknown';
+            statsTotal.textContent = data.totalClicks;
+            statsUV.textContent = data.uniqueVisitors;
+
+            if (data.last7Days && data.last7Days.length) {
+                data.last7Days.forEach(row => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td>${row.date}</td><td>${row.clicks}</td>`;
+                    statsLast7.appendChild(tr);
+                });
+            } else {
+                const tr = document.createElement('tr');
+                tr.innerHTML = '<td colspan="2">No data yet</td>';
+                statsLast7.appendChild(tr);
+            }
+
+            if (data.topReferrers && data.topReferrers.length) {
+                data.topReferrers.forEach(row => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td>${row.host}</td><td>${row.clicks}</td>`;
+                    statsReferrers.appendChild(tr);
+                });
+            } else {
+                const tr = document.createElement('tr');
+                tr.innerHTML = '<td colspan="2">No data yet</td>';
+                statsReferrers.appendChild(tr);
+            }
+
+            statsOutput.hidden = false;
+        } catch (error) {
+            statsError.textContent = error.message;
+            statsError.hidden = false;
+        }
+    });
+    </script>
+</body>
+</html>
